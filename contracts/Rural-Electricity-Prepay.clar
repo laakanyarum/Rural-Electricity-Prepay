@@ -335,3 +335,49 @@
         )
     )
 )
+
+(define-public (purchase-electricity-for
+        (recipient principal)
+        (amount uint)
+    )
+    (let (
+            (sponsor tx-sender)
+            (rate (var-get electricity-rate))
+            (cost (* amount rate))
+            (current-purchase-id (var-get next-purchase-id))
+        )
+        (if (is-eq amount u0)
+            ERR_INVALID_AMOUNT
+            (if (not (user-exists recipient))
+                ERR_USER_NOT_FOUND
+                (match (stx-transfer? cost sponsor CONTRACT_OWNER)
+                    success (let ((rec-data (unwrap-panic (map-get? users recipient))))
+                        (begin
+                            (map-set users recipient
+                                (merge rec-data {
+                                    balance: (+ (get balance rec-data) amount),
+                                    total-purchased: (+ (get total-purchased rec-data) amount),
+                                })
+                            )
+                            (map-insert purchase-history {
+                                user: recipient,
+                                purchase-id: current-purchase-id,
+                            } {
+                                amount: amount,
+                                cost: cost,
+                                timestamp: stacks-block-height,
+                                block-number: stacks-block-height,
+                            })
+                            (var-set total-revenue
+                                (+ (var-get total-revenue) cost)
+                            )
+                            (var-set next-purchase-id (+ current-purchase-id u1))
+                            (ok amount)
+                        )
+                    )
+                    error (err error)
+                )
+            )
+        )
+    )
+)
