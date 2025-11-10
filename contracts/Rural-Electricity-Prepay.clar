@@ -7,10 +7,22 @@
 (define-constant ERR_METER_NOT_FOUND (err u406))
 (define-constant ERR_METER_INACTIVE (err u407))
 (define-constant ERR_INVALID_RATE (err u408))
+(define-constant ERR_INVALID_TIER (err u409))
 
 (define-data-var electricity-rate uint u10)
 (define-data-var total-revenue uint u0)
 (define-data-var active-users uint u0)
+
+(define-map pricing-tiers
+    uint
+    {
+        min-units: uint,
+        max-units: uint,
+        rate: uint,
+    }
+)
+
+(define-data-var tiers-initialized bool false)
 
 (define-map users
     principal
@@ -123,6 +135,84 @@
 
 (define-read-only (calculate-cost (units uint))
     (ok (* units (var-get electricity-rate)))
+)
+
+(define-read-only (get-tier-info (tier-id uint))
+    (map-get? pricing-tiers tier-id)
+)
+
+(define-read-only (get-user-tier (user principal))
+    (match (map-get? users user)
+        user-data (let ((consumed (get total-consumed user-data)))
+            (if (< consumed u100)
+                (ok u1)
+                (if (< consumed u500)
+                    (ok u2)
+                    (if (< consumed u1000)
+                        (ok u3)
+                        (ok u4)
+                    )
+                )
+            )
+        )
+        ERR_USER_NOT_FOUND
+    )
+)
+
+(define-read-only (calculate-tiered-cost
+        (units uint)
+        (user principal)
+    )
+    (match (map-get? users user)
+        user-data (let (
+                (consumed (get total-consumed user-data))
+                (new-total (+ consumed units))
+            )
+            (if (< new-total u100)
+                (ok (* units u8))
+                (if (< new-total u500)
+                    (ok (* units u10))
+                    (if (< new-total u1000)
+                        (ok (* units u15))
+                        (ok (* units u20))
+                    )
+                )
+            )
+        )
+        ERR_USER_NOT_FOUND
+    )
+)
+
+(define-public (initialize-tiers)
+    (begin
+        (if (var-get tiers-initialized)
+            (ok false)
+            (begin
+                (map-insert pricing-tiers u1 {
+                    min-units: u0,
+                    max-units: u100,
+                    rate: u8,
+                })
+                (map-insert pricing-tiers u2 {
+                    min-units: u100,
+                    max-units: u500,
+                    rate: u10,
+                })
+                (map-insert pricing-tiers u3 {
+                    min-units: u500,
+                    max-units: u1000,
+                    rate: u15,
+                })
+                (map-insert pricing-tiers u4 {
+                    min-units: u1000,
+                    max-units: u999999,
+                    rate: u20,
+                })
+                (var-set tiers-initialized true)
+                (ok true)
+            )
+        )
+    )
 )
 
 (define-public (register-user)
@@ -278,6 +368,27 @@
             (begin
                 (var-set electricity-rate new-rate)
                 (ok new-rate)
+            )
+        )
+    )
+)
+
+(define-public (update-tier-rate
+        (tier-id uint)
+        (new-rate uint)
+    )
+    (if (not (is-contract-owner))
+        ERR_NOT_AUTHORIZED
+        (if (is-eq new-rate u0)
+            ERR_INVALID_RATE
+            (match (map-get? pricing-tiers tier-id)
+                tier-data (begin
+                    (map-set pricing-tiers tier-id
+                        (merge tier-data { rate: new-rate })
+                    )
+                    (ok new-rate)
+                )
+                ERR_INVALID_TIER
             )
         )
     )
